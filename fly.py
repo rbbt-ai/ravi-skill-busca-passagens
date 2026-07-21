@@ -120,11 +120,39 @@ def cmd_link(a):
                  airline=getattr(a, "airline", None)).url())
 
 
+def _top_cheapest(frm, to, date, adults, children, n=3):
+    rows = itineraries(frm, to, date, adults, children, directs_only=True)
+    rows.sort(key=lambda r: r["price"])
+    return rows[:n]
+
+
 def cmd_report(a):
-    print("=== PRECO POR CIA ===")
-    cmd_prices(a)
-    print("\n=== LINK GOOGLE FLIGHTS ===")
-    cmd_link(a)
+    n = getattr(a, "top", 3) or 3
+    backs = [b.strip() for b in (a.back or "").split(",") if b.strip()]
+    header = f"✈️ {a.frm} → {a.to} · ida {a.out}"
+    if backs:
+        header += " · volta " + " ou ".join(backs)
+    print(header)
+    print("Preço por adulto, voos diretos.")
+    print(f"\n🛫 IDA {a.out}:")
+    for r in _top_cheapest(a.frm, a.to, a.out, a.adults, a.children, n):
+        print(f'{r["from"]} {r["dep"]} → {r["to"]} {r["arr"]} · {r["cia"]} · R$ {r["price"]}')
+    for bk in backs:
+        print(f"\n🛬 VOLTA {bk}:")
+        for r in _top_cheapest(a.to, a.frm, bk, a.adults, a.children, n):
+            print(f'{r["from"]} {r["dep"]} → {r["to"]} {r["arr"]} · {r["cia"]} · R$ {r["price"]}')
+    state = getattr(a, "state", None)
+    if state and os.path.exists(state):
+        try:
+            st = json.load(open(state))
+            vb = st.get("cheapest_back")
+            print(f"\n💰 Piso ida+volta fechado: R$ {st.get('lowest')}/adulto "
+                  f"({st.get('cheapest_airline')}" + (f", volta {vb}" if vb else "") + ")")
+        except Exception:
+            pass
+    print()
+    for bk in (backs or ([a.back] if a.back else [])):
+        print(f"🔗 Volta {bk}: " + _query(a.frm, a.to, a.out, bk, a.adults, a.children).url())
 
 
 def cmd_monitor(a):
@@ -182,7 +210,7 @@ def main():
     p = sub.add_parser("prices"); common(p); p.set_defaults(func=cmd_prices)
     p = sub.add_parser("itin"); common(p); p.add_argument("--all-stops", dest="all_stops", action="store_true"); p.set_defaults(func=cmd_itin)
     p = sub.add_parser("link"); common(p); p.add_argument("--airline", help="filtra 1 cia por codigo IATA: LA=LATAM G3=Gol AD=Azul"); p.set_defaults(func=cmd_link)
-    p = sub.add_parser("report"); common(p); p.set_defaults(func=cmd_report)
+    p = sub.add_parser("report"); common(p); p.add_argument("--state"); p.add_argument("--top", type=int, default=3); p.set_defaults(func=cmd_report)
     p = sub.add_parser("monitor"); common(p, need_back=False)
     p.add_argument("--state", help="arquivo JSON de baseline")
     p.add_argument("--alert-below", dest="alert_below", type=int)
