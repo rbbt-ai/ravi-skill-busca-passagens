@@ -51,9 +51,9 @@ def _code(ap):
     return mo.group(1) if mo else str(ap)
 
 
-def by_airline(a):
+def _best_by_airline(frm, to, out, back, adults, children):
     best = {}
-    for o in _offers(_query(a.frm, a.to, a.out, a.back, a.adults, a.children)):
+    for o in _offers(_query(frm, to, out, back, adults, children)):
         p = getattr(o, "price", None)
         airs = getattr(o, "airlines", None)
         if not isinstance(p, (int, float)) or not airs:
@@ -62,6 +62,18 @@ def by_airline(a):
         if k not in best or p < best[k]:
             best[k] = p
     return dict(sorted(best.items(), key=lambda x: x[1]))
+
+
+def by_airline(a):
+    return _best_by_airline(a.frm, a.to, a.out, a.back, a.adults, a.children)
+
+
+def cheapest(frm, to, out, back, adults, children):
+    best = _best_by_airline(frm, to, out, back, adults, children)
+    if not best:
+        return None, None
+    cia = min(best, key=best.get)
+    return best[cia], cia
 
 
 def itineraries(frm, to, date, adults, children, directs_only=True):
@@ -116,13 +128,20 @@ def cmd_report(a):
 
 
 def cmd_monitor(a):
-    try:
-        best = by_airline(a)
-    except Exception as e:
-        print(f"ERRO|{e}"); sys.exit(2)
-    if not best:
+    # --back aceita varias datas (CSV): cota cada volta e pega a mais barata no total
+    backs = [b.strip() for b in (a.back or "").split(",") if b.strip()] or [None]
+    results = []
+    for bk in backs:
+        try:
+            price, cia = cheapest(a.frm, a.to, a.out, bk, a.adults, a.children)
+        except Exception as e:
+            print(f"ERRO|{e}"); sys.exit(2)
+        if price is not None:
+            results.append({"price": price, "cia": cia, "back": bk})
+    if not results:
         print("ERRO|sem resultado"); sys.exit(2)
-    cur = min(best.values())
+    win = min(results, key=lambda r: r["price"])
+    cur, cur_cia, cur_back = win["price"], win["cia"], win["back"]
     st = {}
     if a.state and os.path.exists(a.state):
         try:
@@ -132,17 +151,19 @@ def cmd_monitor(a):
     prev = st.get("lowest")
     new_low = min(cur, prev) if prev else cur
     hist = (st.get("history") or []) + [cur]
-    st.update({"route": f"{a.frm}->{a.to} ida {a.out} volta {a.back}",
-               "lowest": new_low, "last": cur, "cheapest_airline": min(best, key=best.get),
+    st.update({"route": f"{a.frm}->{a.to} ida {a.out} voltas {','.join(b for b in backs if b)}",
+               "lowest": new_low, "last": cur, "cheapest_airline": cur_cia, "cheapest_back": cur_back,
+               "by_back": {(r["back"] or "one-way"): r["price"] for r in results},
                "history": hist[-120:]})
     if a.state:
         json.dump(st, open(a.state, "w"), ensure_ascii=False, indent=2)
+    tag = cur_cia + (f", volta {cur_back}" if cur_back else "")
     if prev is not None and cur < prev:
-        print(f"QUEDA|de R$ {prev} para R$ {cur} ({st['cheapest_airline']})")
+        print(f"QUEDA|de R$ {prev} para R$ {cur} ({tag})")
     elif a.alert_below and cur <= a.alert_below:
-        print(f"ALVO|R$ {cur} <= alvo R$ {a.alert_below} ({st['cheapest_airline']})")
+        print(f"ALVO|R$ {cur} <= alvo R$ {a.alert_below} ({tag})")
     else:
-        print(f"SEM_QUEDA|atual R$ {cur} | menor visto R$ {new_low}")
+        print(f"SEM_QUEDA|atual R$ {cur} | menor visto R$ {new_low} ({tag})")
 
 
 def main():
